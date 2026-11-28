@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { AiProviderId } from '@common/constants/domain.constant';
 
 export interface ProviderCredentials {
@@ -26,6 +28,7 @@ export const PROVIDER_INFO: Record<AiProviderId, ProviderInfo> = {
   openai: { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', needsKey: true },
   openrouter: { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', needsKey: true },
   compatible: { name: 'Server sendiri (kompatibel OpenAI)', needsKey: false, needsBaseUrl: true },
+  'claude-cli': { name: 'Claude Code (lokal)', needsKey: false },
 };
 
 export interface ProviderErrorInfo {
@@ -111,6 +114,10 @@ async function getJson(url: string, headers: Record<string, string>) {
  * Mengembalikan id model yang bisa dipakai untuk chat/generate.
  */
 export async function listModels(c: ProviderCredentials): Promise<string[]> {
+  if (c.provider === 'claude-cli') {
+    await runClaude(['--version'], '', 20_000);
+    return CLAUDE_CLI_MODELS;
+  }
   const base = (c.baseUrl || PROVIDER_INFO[c.provider].baseUrl || '').replace(/\/$/, '');
   const bearer: Record<string, string> = c.apiKey ? { Authorization: `Bearer ${c.apiKey}` } : {};
   switch (c.provider) {
@@ -161,6 +168,7 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
 
 /** Satu permintaan teks ke model (dipakai agent menulis caption, naskah, ringkasan). */
 export async function chat(c: ProviderCredentials, model: string, system: string, prompt: string, maxTokens = 1500): Promise<ChatResult> {
+  if (c.provider === 'claude-cli') return chatClaudeCli(model, system, prompt);
   const base = (c.baseUrl || PROVIDER_INFO[c.provider].baseUrl || '').replace(/\/$/, '');
   switch (c.provider) {
     case 'anthropic': {
@@ -227,14 +235,6 @@ export interface ToolTurn {
   cacheWrite: number;
 }
 
-/** Tandai pesan pertama (prompt + isi lampiran) sebagai cache: giliran berikutnya dalam satu tugas cukup membayar 5% dari harga input. */
-function cacheFirstMessage(messages: AgentMessage[]): AgentMessage[] {
-  const first = messages[0];
-  if (!first || typeof first.content !== 'string') return messages;
-  const block = { type: 'text', text: first.content, cache_control: { type: 'ephemeral' } } as unknown as ContentBlock;
-  return [{ role: first.role, content: [block] }, ...messages.slice(1)];
-}
-
 /** Satu giliran model Anthropic dengan alat. Pemanggil yang menjalankan alat lalu mengirim hasilnya kembali. */
 export async function chatWithTools(
   c: ProviderCredentials,
@@ -242,8 +242,9 @@ export async function chatWithTools(
   system: string,
   messages: AgentMessage[],
   tools: ToolSpec[],
-  maxTokens = Number(process.env.AGENT_MAX_TOKENS) || 16000,
+  maxTokens = 3000,
 ): Promise<ToolTurn> {
+  if (c.provider === 'claude-cli') return chatWithToolsClaudeCli(model, system, messages, tools);
   if (c.provider === 'google') return chatWithToolsGoogle(c, model, system, messages, tools, maxTokens);
   if (c.provider !== 'anthropic') return chatWithToolsOpenAI(c, model, system, messages, tools, maxTokens);
   const base = (c.baseUrl || PROVIDER_INFO.anthropic.baseUrl || '').replace(/\/$/, '');
@@ -259,7 +260,7 @@ export async function chatWithTools(
           max_tokens: maxTokens,
           system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
           tools: tools.map((t, i) => (i === tools.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t)),
-          messages: cacheFirstMessage(messages),
+          messages,
         },
         180_000,
       );
@@ -406,4 +407,133 @@ async function chatWithToolsOpenAI(c: ProviderCredentials, model: string, system
     }
   }
   throw lastErr;
+}
+
+// ---------- Claude Code lokal (langganan Claude di komputer yang sama) ----------
+// Hanya untuk pemakaian pribadi di mesin sendiri: menjalankan biner `claude` apa adanya dengan login yang sudah ada.
+// Nonaktif kecuali ENABLE_CLAUDE_CLI=true, jadi tidak ikut aktif di server produksi.
+
+export const CLAUDE_CLI_MODELS = ['sonnet', 'opus', 'haiku'];
+
+let cliActive = 0;
+const cliWaiters: (() => void)[] = [];
+const CLI_MAX = Math.max(1, Number(process.env.CLAUDE_CLI_CONCURRENCY) || 2);
+async function cliSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (cliActive >= CLI_MAX) await new Promise<void>((r) => cliWaiters.push(r));
+  cliActive++;
+  try {
+    return await fn();
+  } finally {
+    cliActive--;
+    cliWaiters.shift()?.();
+  }
+}
+
+function runClaude(args: string[], stdin: string, timeout = 240_000): Promise<string> {
+  if (process.env.ENABLE_CLAUDE_CLI !== 'true') {
+    return Promise.reject(new ProviderError('Mode Claude Code lokal belum diaktifkan. Isi ENABLE_CLAUDE_CLI=true di .env BE yang berjalan di komputermu, lalu jalankan ulang.'));
+  }
+  const bin = process.env.CLAUDE_CLI_PATH || 'claude';
+  // API key dibuang dari lingkungan anak proses agar yang dipakai benar-benar login langganan, bukan tagihan API.
+  const env = { ...process.env };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { cwd: tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new ProviderError('Claude Code terlalu lama menjawab (lebih dari 4 menit)')); }, timeout);
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.on('error', (e: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      reject(new ProviderError(e.code === 'ENOENT' ? `Perintah "${bin}" tidak ditemukan. Pasang Claude Code atau isi CLAUDE_CLI_PATH.` : `Claude Code gagal dijalankan: ${e.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) return resolve(out);
+      const msg = (err || out).trim().slice(0, 300);
+      reject(new ProviderError(/login|auth|credential/i.test(msg) ? 'Claude Code belum login. Jalankan `claude` di terminal lalu masuk dengan akun Claude.' : `Claude Code keluar dengan kode ${code}: ${msg}`));
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(stdin);
+  });
+}
+
+async function chatClaudeCli(model: string, system: string, prompt: string): Promise<ChatResult> {
+  return cliSlot(async () => {
+    const raw = await runClaude(
+      ['-p', '--output-format', 'json', '--model', model || 'sonnet', '--system-prompt', system, '--tools', '', '--strict-mcp-config', '--no-session-persistence'],
+      prompt,
+    );
+    let j: any;
+    try {
+      j = JSON.parse(raw);
+    } catch {
+      throw new ProviderError('Jawaban Claude Code tidak bisa dibaca');
+    }
+    if (j.is_error) throw new ProviderError(String(j.result || 'Claude Code mengembalikan galat').slice(0, 300));
+    return {
+      text: String(j.result ?? '').trim(),
+      tokensIn: (j.usage?.input_tokens ?? 0) + (j.usage?.cache_read_input_tokens ?? 0) + (j.usage?.cache_creation_input_tokens ?? 0),
+      tokensOut: j.usage?.output_tokens ?? 0,
+    };
+  });
+}
+
+/** Alat ditiru lewat JSON di teks: Claude Code dijalankan tanpa alat bawaan, jadi tidak menyentuh file di komputermu. */
+export function renderCliTranscript(messages: AgentMessage[]): string {
+  return messages
+    .map((m) => {
+      if (typeof m.content === 'string') return `[${m.role === 'user' ? 'Masuk' : 'Kamu'}]\n${m.content}`;
+      return m.content
+        .map((b) => {
+          if (b.type === 'text') return `[${m.role === 'user' ? 'Masuk' : 'Kamu'}]\n${b.text}`;
+          if (b.type === 'tool_use') return `[Kamu memanggil alat ${b.name}]\n${JSON.stringify(b.input)}`;
+          return `[Hasil alat${b.is_error ? ' (galat)' : ''}]\n${b.content}`;
+        })
+        .join('\n\n');
+    })
+    .join('\n\n');
+}
+
+export function parseCliToolCalls(text: string, tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] | null {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = (fenced ? fenced[1] : text).trim();
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start || !candidate.includes('tool_calls')) return null;
+  try {
+    const j = JSON.parse(candidate.slice(start, end + 1));
+    const calls = Array.isArray(j.tool_calls) ? j.tool_calls : [];
+    const ok = calls.filter((c: any) => c && tools.some((t) => t.name === c.name)).map((c: any) => ({ name: String(c.name), input: c.input && typeof c.input === 'object' ? c.input : {} }));
+    return ok.length ? ok : null;
+  } catch {
+    return null;
+  }
+}
+
+async function chatWithToolsClaudeCli(model: string, system: string, messages: AgentMessage[], tools: ToolSpec[]): Promise<ToolTurn> {
+  const catalog = tools.map((t) => `- ${t.name}: ${t.description}\n  skema input: ${JSON.stringify(t.input_schema)}`).join('\n');
+  const protocol = [
+    system,
+    '',
+    '## Cara memakai alat',
+    'Kamu punya alat berikut. Untuk memakai alat, balas HANYA dengan satu objek JSON tanpa teks lain:',
+    '{"tool_calls":[{"name":"<nama alat>","input":{...}}]}',
+    'Setelah hasil alat masuk, kamu boleh memanggil alat lagi atau memberi jawaban akhir berupa teks biasa (tanpa JSON).',
+    'Jangan mengarang hasil alat. Kalau tidak perlu alat, langsung jawab dengan teks biasa.',
+    '',
+    '## Alat',
+    catalog,
+  ].join('\n');
+  const r = await chatClaudeCli(model, protocol, `${renderCliTranscript(messages)}\n\n[Giliranmu]`);
+  const calls = parseCliToolCalls(r.text, tools);
+  const base = { tokensIn: r.tokensIn, tokensOut: r.tokensOut, cacheRead: 0, cacheWrite: 0 };
+  if (!calls) return { content: [{ type: 'text', text: r.text }], stopReason: 'end_turn', ...base };
+  return {
+    content: calls.map((c, i) => ({ type: 'tool_use' as const, id: `cli_${Date.now().toString(36)}_${i}`, name: c.name, input: c.input })),
+    stopReason: 'tool_use',
+    ...base,
+  };
 }
