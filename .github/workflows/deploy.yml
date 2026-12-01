@@ -15,6 +15,11 @@ on:
         type: boolean
         default: false
 
+# Satu deploy pada satu waktu. Tanpa ini, push berurutan saling menimpa folder di VPS (scp "rm: true") saat build masih berjalan.
+concurrency:
+  group: deploy-garap-be
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
