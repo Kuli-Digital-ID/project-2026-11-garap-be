@@ -43,6 +43,8 @@ model User {
   is_active     Boolean   @default(true)
   /// Preferensi notifikasi: { inapp: { mention: true, ... }, email: { ... } }. Kosong = bawaan.
   notif_prefs   Json?
+  /// Karakter 3D Office: { skin, style, hairColor, shirt, pants, hijabColor, glasses }.
+  avatar        Json?
   created_at    DateTime  @default(now())
   updated_at    DateTime  @updatedAt
   deleted_at    DateTime?
