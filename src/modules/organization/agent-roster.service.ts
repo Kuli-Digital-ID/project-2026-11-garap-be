@@ -37,6 +37,14 @@ export class AgentRosterService implements OnApplicationBootstrap {
     await this.prisma.aiProvider.create({
       data: { provider: 'claude-cli', key_hint: '', models: CLAUDE_CLI_MODELS, status: 'terhubung', last_tested_at: new Date(), added_by: owner.id },
     });
+    // Agent yang sudah ada ikut dipindah ke Claude Code lokal (tanpa API key); modelnya dipilih dari nama model lama.
+    const olds = await this.prisma.agentProfile.findMany({ where: { provider: { not: 'claude-cli' }, user: { deleted_at: null } }, select: { user_id: true, model_id: true, model: true } });
+    for (const o of olds) {
+      const name = `${o.model_id ?? ''} ${o.model ?? ''}`.toLowerCase();
+      const modelId = name.includes('opus') ? 'opus' : name.includes('haiku') || name.includes('flash') ? 'haiku' : 'sonnet';
+      await this.prisma.agentProfile.update({ where: { user_id: o.user_id }, data: { provider: 'claude-cli', model_id: modelId, model: modelId[0].toUpperCase() + modelId.slice(1) } });
+    }
+    if (olds.length) this.log.log(`${olds.length} agent lama dipindah ke Claude Code lokal`);
     const actor = { userId: owner.id, username: owner.username, positionName: 'Owner' } as unknown as JwtPayload;
     for (const a of AGENT_ROSTER) {
       if (await this.prisma.user.findUnique({ where: { username: a.username }, select: { id: true } })) continue;
