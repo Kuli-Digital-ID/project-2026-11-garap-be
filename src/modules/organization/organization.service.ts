@@ -219,7 +219,11 @@ export class OrganizationService {
   async updateMe(actor: JwtPayload, dto: UpdateMyProfileDto) {
     const row = await this.prisma.user.update({
       where: { id: actor.userId },
-      data: { display_name: dto.name, color: dto.color, status: dto.status, ...(dto.avatar ? { avatar: sanitizeAvatar(dto.avatar) ?? Prisma.DbNull } : {}) },
+      data: {
+        display_name: dto.name, color: dto.color, status: dto.status,
+        ...(dto.fullName?.trim() ? { first_name: dto.fullName.trim().split(/\s+/)[0], last_name: dto.fullName.trim().split(/\s+/).slice(1).join(' '), initials: initialsOf(dto.fullName) } : {}),
+        ...(dto.avatar ? { avatar: sanitizeAvatar(dto.avatar) ?? Prisma.DbNull } : {}),
+      },
       include: memberInclude,
     });
     return toMember(row);
@@ -256,7 +260,8 @@ export class OrganizationService {
       data: {
         username: dto.username,
         email: `${dto.username}@agent.garap.local`,
-        first_name: dto.name,
+        first_name: dto.fullName?.trim() ? dto.fullName.trim().split(/\s+/)[0] : dto.name,
+        last_name: dto.fullName?.trim() ? dto.fullName.trim().split(/\s+/).slice(1).join(' ') : '',
         display_name: dto.name,
         initials: initialsOf(dto.name),
         kind: 'agent',
@@ -344,7 +349,10 @@ export class OrganizationService {
     const row = await this.prisma.user.update({
       where: { id: current.id },
       data: {
-        ...(dto.name ? { display_name: dto.name, first_name: dto.name, initials: initialsOf(dto.name) } : {}),
+        ...(dto.name ? { display_name: dto.name, initials: initialsOf(dto.name) } : {}),
+        ...(dto.fullName?.trim()
+          ? { first_name: dto.fullName.trim().split(/\s+/)[0], last_name: dto.fullName.trim().split(/\s+/).slice(1).join(' ') }
+          : dto.name ? { first_name: dto.name, last_name: '' } : {}),
         role: dto.role,
         status: dto.status,
         is_active: dto.isActive,

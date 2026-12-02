@@ -57,6 +57,7 @@ export class ResetPasswordDto {
 
 export class UpdateMyProfileDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) name?: string;
+  @ApiPropertyOptional({ example: 'Bhagas Kuro Pratama' }) @IsOptional() @IsString() @MinLength(2) @MaxLength(80) fullName?: string;
   @ApiPropertyOptional() @IsOptional() @IsHexColor() color?: string;
   @ApiPropertyOptional({ enum: MEMBER_STATUSES }) @IsOptional() @IsIn(MEMBER_STATUSES) status?: string;
   @ApiPropertyOptional({ description: 'Karakter 3D Office' }) @IsOptional() @IsObject() avatar?: Record<string, unknown>;
@@ -65,6 +66,7 @@ export class UpdateMyProfileDto {
 export class CreateAgentDto {
   @ApiProperty({ example: 'kirana' }) @IsString() @Matches(USERNAME) @MaxLength(40) username: string;
   @ApiProperty({ example: 'Kirana' }) @IsString() @MinLength(2) name: string;
+  @ApiPropertyOptional({ example: 'Kirana Putri' }) @IsOptional() @IsString() @MinLength(2) @MaxLength(80) fullName?: string;
   @ApiProperty({ example: 'Agent QA' }) @IsString() role: string;
   @ApiPropertyOptional({ example: 'engineering' }) @IsOptional() @IsString() division?: string;
   @ApiProperty({ enum: AI_PROVIDERS, example: 'google' }) @IsIn(AI_PROVIDERS) provider: string;
@@ -78,6 +80,7 @@ export class CreateAgentDto {
 
 export class UpdateAgentDto {
   @ApiPropertyOptional() @IsOptional() @IsString() name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(2) @MaxLength(80) fullName?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() role?: string;
   @ApiPropertyOptional({ enum: AI_PROVIDERS, description: 'Ganti penyedia; wajib bersama modelId' }) @IsOptional() @IsIn(AI_PROVIDERS) provider?: string;
   @ApiPropertyOptional({ example: 'grok-4' }) @IsOptional() @IsString() @MinLength(1) modelId?: string;
