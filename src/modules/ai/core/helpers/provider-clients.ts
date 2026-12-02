@@ -429,7 +429,9 @@ async function cliSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function runClaude(args: string[], stdin: string, timeout = 240_000): Promise<string> {
+const CLI_TIMEOUT_MS = Math.max(60_000, Number(process.env.CLAUDE_CLI_TIMEOUT_MS) || 900_000);
+
+function runClaude(args: string[], stdin: string, timeout = CLI_TIMEOUT_MS): Promise<string> {
   if (process.env.ENABLE_CLAUDE_CLI !== 'true') {
     return Promise.reject(new ProviderError('Mode Claude Code lokal belum diaktifkan. Isi ENABLE_CLAUDE_CLI=true di .env BE yang berjalan di komputermu, lalu jalankan ulang.'));
   }
@@ -442,7 +444,7 @@ function runClaude(args: string[], stdin: string, timeout = 240_000): Promise<st
     const child = spawn(bin, args, { cwd: tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new ProviderError('Claude Code terlalu lama menjawab (lebih dari 4 menit)')); }, timeout);
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new ProviderError(`Claude Code terlalu lama menjawab (lebih dari ${Math.round(timeout / 60_000)} menit)`)); }, timeout);
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
     child.on('error', (e: NodeJS.ErrnoException) => {
