@@ -249,6 +249,8 @@ export class OrganizationService {
   }
 
   async createAgent(actor: JwtPayload, dto: CreateAgentDto) {
+    if (dto.provider !== 'claude-cli') throw new BadRequestException('Agent hanya memakai Claude Code (provider claude-cli)');
+    if (await this.prisma.user.findFirst({ where: { username: dto.username } })) throw new BadRequestException('Username agent sudah dipakai');
     await this.ai.assertUsable(dto.provider, dto.modelId);
     const row = await this.prisma.user.create({
       data: {

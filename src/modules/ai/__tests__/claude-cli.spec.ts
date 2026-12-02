@@ -18,6 +18,7 @@ describe('Claude Code lokal', () => {
     expect(parseCliToolCalls('```json\n{"tool_calls":[{"name":"comment","input":{"text":"hai"}}]}\n```', tools)).toEqual([{ name: 'comment', input: { text: 'hai' } }]);
     expect(parseCliToolCalls('{"tool_calls":[{"name":"hapus_semua","input":{}}]}', tools)).toBeNull();
     expect(parseCliToolCalls('Halo, ini jawaban biasa.', tools)).toBeNull();
+    expect(parseCliToolCalls('<invoke name="comment">\n</invoke>\n\n{"tool_calls":[{"name":"comment","input":{"text":"a\nb"}}]}', tools)).toEqual([{ name: 'comment', input: { text: 'a b' } }]);
   });
 
   it('merender transkrip dengan hasil alat', () => {

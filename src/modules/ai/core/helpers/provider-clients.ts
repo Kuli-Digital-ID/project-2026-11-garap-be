@@ -497,20 +497,50 @@ export function renderCliTranscript(messages: AgentMessage[]): string {
     .join('\n\n');
 }
 
-export function parseCliToolCalls(text: string, tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] | null {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = (fenced ? fenced[1] : text).trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start < 0 || end <= start || !candidate.includes('tool_calls')) return null;
-  try {
-    const j = JSON.parse(candidate.slice(start, end + 1));
-    const calls = Array.isArray(j.tool_calls) ? j.tool_calls : [];
-    const ok = calls.filter((c: any) => c && tools.some((t) => t.name === c.name)).map((c: any) => ({ name: String(c.name), input: c.input && typeof c.input === 'object' ? c.input : {} }));
-    return ok.length ? ok : null;
-  } catch {
-    return null;
+function extractJsonObject(text: string, from: number): string | null {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return text.slice(from, i + 1);
   }
+  return null;
+}
+
+export function looksLikeCliToolCall(text: string): boolean {
+  return /"tool_calls"\s*:/.test(text) || /<invoke\s+name=/.test(text);
+}
+
+export function parseCliToolCalls(text: string, tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] | null {
+  const cleaned = text.replace(/<\/?(?:antml:)?(?:function_calls|invoke|parameter)[^>]*>/g, ' ');
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fenced && fenced[1].includes('tool_calls') ? fenced[1] : cleaned;
+  const at = candidate.search(/\{\s*"tool_calls"/);
+  if (at < 0) return null;
+  const raw = extractJsonObject(candidate, at) ?? candidate.slice(at, candidate.lastIndexOf('}') + 1);
+  const attempts = [raw, raw.replace(/[\r\n\t]+/g, ' ')];
+  for (const attempt of attempts) {
+    try {
+      const j = JSON.parse(attempt);
+      const calls = Array.isArray(j.tool_calls) ? j.tool_calls : [];
+      const ok = calls
+        .filter((c: any) => c && tools.some((t) => t.name === c.name))
+        .map((c: any) => ({ name: String(c.name), input: c.input && typeof c.input === 'object' ? c.input : {} }));
+      return ok.length ? ok : null;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 async function chatWithToolsClaudeCli(model: string, system: string, messages: AgentMessage[], tools: ToolSpec[]): Promise<ToolTurn> {
@@ -530,7 +560,10 @@ async function chatWithToolsClaudeCli(model: string, system: string, messages: A
   const r = await chatClaudeCli(model, protocol, `${renderCliTranscript(messages)}\n\n[Giliranmu]`);
   const calls = parseCliToolCalls(r.text, tools);
   const base = { tokensIn: r.tokensIn, tokensOut: r.tokensOut, cacheRead: 0, cacheWrite: 0 };
-  if (!calls) return { content: [{ type: 'text', text: r.text }], stopReason: 'end_turn', ...base };
+  if (!calls) {
+    const text = looksLikeCliToolCall(r.text) ? 'Maaf, aku gagal menjalankan perintah itu. Coba kirim ulang atau pecah permintaannya jadi lebih kecil.' : r.text;
+    return { content: [{ type: 'text', text }], stopReason: 'end_turn', ...base };
+  }
   return {
     content: calls.map((c, i) => ({ type: 'tool_use' as const, id: `cli_${Date.now().toString(36)}_${i}`, name: c.name, input: c.input })),
     stopReason: 'tool_use',

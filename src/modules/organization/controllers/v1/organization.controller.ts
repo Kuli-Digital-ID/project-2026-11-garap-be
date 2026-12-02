@@ -8,7 +8,7 @@ import { OrganizationService } from '../../organization.service';
 import { EmployeesService } from '../../employees.service';
 import { UpdateEmployeeDto, UpdateMyEmployeeDto } from '../../core/dto/employee.dto';
 import {
-  CreateDivisionDto, CreateMemberDto, MemberQueryDto, ResetPasswordDto, SetPositionPermissionsDto, UpdateAgentDto, UpdateDivisionDto, UpdateMemberDto,
+  CreateAgentDto, CreateDivisionDto, CreateMemberDto, MemberQueryDto, ResetPasswordDto, SetPositionPermissionsDto, UpdateAgentDto, UpdateDivisionDto, UpdateMemberDto,
   UpdateMyProfileDto,
 } from '../../core/dto/organization.dto';
 
@@ -131,6 +131,13 @@ export class AgentsController {
   @ApiOperation({ summary: 'Agent AI beserta profil, kuota, dan tools' })
   list() {
     return this.org.agents();
+  }
+
+  @Post()
+  @Permissions(PERMISSIONS.AGENT.MANAGE)
+  @ApiOperation({ summary: 'Tambah agent baru (memakai Claude Code)' })
+  create(@GetUser() u: JwtPayload, @Body() dto: CreateAgentDto) {
+    return this.org.createAgent(u, dto);
   }
 
   @Patch(':username')
