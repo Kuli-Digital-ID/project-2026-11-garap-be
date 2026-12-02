@@ -14,7 +14,7 @@ export interface EnqueueInput {
 }
 
 /** Batas berantai: satu agent tidak diaktifkan lebih dari ini untuk pemicu yang sama dalam 10 menit. */
-const CHAIN_LIMIT = 6;
+const CHAIN_LIMIT = 3;
 
 /**
  * Masukkan tugas ke antrean untuk agent di antara `userIds`. Dipanggil dari notifikasi (tugas/mention/komentar)

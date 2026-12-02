@@ -45,3 +45,11 @@ describe('Claude Code lokal', () => {
     expect(turn.tokensOut).toBe(5);
   });
 });
+
+describe('parseCliToolCalls format XML', () => {
+  it('membaca <invoke> dengan parameter bertipe angka', () => {
+    const t = [{ name: 'comment_ticket', description: '', input_schema: { properties: { key: { type: 'string' }, n: { type: 'number' } } } }];
+    const out = parseCliToolCalls('<invoke name="comment_ticket">\n<parameter name="key">ARB-1</parameter>\n<parameter name="n">5</parameter>\n</invoke>', t as never);
+    expect(out).toEqual([{ name: 'comment_ticket', input: { key: 'ARB-1', n: 5 } }]);
+  });
+});

@@ -97,12 +97,14 @@ export class NotificationsService {
     await this.wakeAgents(n, ids);
   }
 
-  /** Penerima yang berupa agent dimasukkan ke antrean kerja. Komentar dari sesama agent tidak membangunkan agent. */
+  /** Penerima yang berupa agent dimasukkan ke antrean kerja. Penugasan, sebutan, dan komentar dari sesama agent tidak membangunkan agent: agent baru bekerja kalau manusia yang memintanya. */
   private async wakeAgents(n: NotifyInput, ids: number[]) {
     try {
       const kind: AgentJobKind | null = n.kind === 'assign' ? 'assign' : n.kind === 'mention' ? 'mention' : n.kind === 'comment' ? 'comment' : n.kind === 'approval' ? 'manual' : null;
       if (!kind) return;
-      if (kind === 'comment' && n.actorId) {
+      // Komentar biasa tidak membangunkan agent (boros token dan memicu balas-membalas); agent baru bekerja kalau ditugaskan atau di-@.
+      if (kind === 'comment') return;
+      if (kind !== 'manual' && n.actorId) {
         const actor = await this.prisma.user.findUnique({ where: { id: n.actorId }, select: { kind: true } });
         if (actor?.kind === 'agent') return;
       }

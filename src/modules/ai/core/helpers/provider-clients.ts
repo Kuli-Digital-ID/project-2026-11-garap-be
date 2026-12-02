@@ -520,12 +520,32 @@ export function looksLikeCliToolCall(text: string): boolean {
   return /"tool_calls"\s*:/.test(text) || /<invoke\s+name=/.test(text);
 }
 
+function parseXmlInvokes(text: string, tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] | null {
+  const out: { name: string; input: Record<string, unknown> }[] = [];
+  for (const m of text.matchAll(/<invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/invoke>/g)) {
+    const tool = tools.find((t) => t.name === m[1]);
+    if (!tool) continue;
+    const props = ((tool.input_schema as { properties?: Record<string, { type?: string }> } | undefined)?.properties ?? {}) as Record<string, { type?: string }>;
+    const input: Record<string, unknown> = {};
+    for (const p of m[2].matchAll(/<parameter\s+name="([^"]+)"\s*>([\s\S]*?)<\/parameter>/g)) {
+      const raw = p[2].trim();
+      const type = props[p[1]]?.type;
+      if (type && type !== 'string') {
+        try { input[p[1]] = JSON.parse(raw); continue; } catch { /* tetap teks */ }
+      }
+      input[p[1]] = raw;
+    }
+    out.push({ name: m[1], input });
+  }
+  return out.length ? out : null;
+}
+
 export function parseCliToolCalls(text: string, tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] | null {
   const cleaned = text.replace(/<\/?(?:antml:)?(?:function_calls|invoke|parameter)[^>]*>/g, ' ');
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/);
   const candidate = fenced && fenced[1].includes('tool_calls') ? fenced[1] : cleaned;
   const at = candidate.search(/\{\s*"tool_calls"/);
-  if (at < 0) return null;
+  if (at < 0) return parseXmlInvokes(text, tools);
   const raw = extractJsonObject(candidate, at) ?? candidate.slice(at, candidate.lastIndexOf('}') + 1);
   const attempts = [raw, raw.replace(/[\r\n\t]+/g, ' ')];
   for (const attempt of attempts) {
@@ -553,6 +573,7 @@ async function chatWithToolsClaudeCli(model: string, system: string, messages: A
     '{"tool_calls":[{"name":"<nama alat>","input":{...}}]}',
     'Setelah hasil alat masuk, kamu boleh memanggil alat lagi atau memberi jawaban akhir berupa teks biasa (tanpa JSON).',
     'Jangan mengarang hasil alat. Kalau tidak perlu alat, langsung jawab dengan teks biasa.',
+    'Jangan pakai format XML seperti <invoke> atau <parameter>; hanya JSON di atas.',
     '',
     '## Alat',
     catalog,
