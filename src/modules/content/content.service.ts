@@ -495,7 +495,6 @@ export class ContentService {
     });
     if (!a?.agent_profile) throw new BadRequestException(`Agent ${username} bukan anggota proyek ini`);
     const prof = a.agent_profile;
-    if (prof.budget && prof.spent >= prof.budget) throw new BadRequestException(`${a.display_name} sudah mencapai batas biaya bulan ini`);
     if (!prof.model_id) throw new BadRequestException(`${a.display_name} belum punya model AI`);
     const pinned = ((prof.learnings as { title: string; body: string; pinned?: boolean }[]) ?? []).filter((l) => l.pinned);
     const system = [

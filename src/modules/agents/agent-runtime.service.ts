@@ -148,14 +148,6 @@ export class AgentRuntime implements OnModuleInit, OnModuleDestroy {
         positionName: agent.position.name, permissions: agent.position.position_permissions.map((p) => p.permission.name), mustChangePassword: false,
       };
 
-      const budget = profile.budget;
-      const spentBefore = await this.monthSpent(agent.id);
-      if (budget > 0 && spentBefore >= budget) {
-        const msg = `Anggaran bulanan ${agentName} sudah habis (Rp${spentBefore.toLocaleString('id-ID')} dari Rp${budget.toLocaleString('id-ID')}). Naikkan anggaran di profil agent agar bisa bekerja lagi.`;
-        await this.replyIfChat(me, job, `⚠️ ${msg}`);
-        await this.alert(job, agent.id, profile.supervisor_id, 'anggaran habis', msg);
-        return await this.finish(job, 'failed', msg);
-      }
 
       let creds;
       try {
@@ -242,11 +234,6 @@ export class AgentRuntime implements OnModuleInit, OnModuleDestroy {
             results.push({ type: 'tool_result', tool_use_id: u.id, content: r.out, ...(r.error ? { is_error: true } : {}) });
           }
           msgs.push({ role: 'user', content: results });
-          if (budget > 0 && spentBefore + cost >= budget) {
-            steps.push({ t: clock(), kind: 'galat', title: 'Berhenti: anggaran bulanan habis di tengah tugas' });
-            finalText = finalText || 'Saya berhenti karena anggaran bulanan agent ini habis di tengah pekerjaan.';
-            break;
-          }
           if (i === MAX_STEPS - 1) finalText = text || 'Saya berhenti karena mencapai batas langkah per tugas. Beri tahu saya bila perlu dilanjutkan.';
         }
       } else {
