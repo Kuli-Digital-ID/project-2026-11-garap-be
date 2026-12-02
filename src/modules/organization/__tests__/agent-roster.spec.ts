@@ -1,10 +1,11 @@
 import { AgentRosterService } from '../agent-roster.service';
 import { AGENT_ROSTER } from '../agent-roster';
 
-function make(existingProvider: boolean) {
+function make(existingProvider: boolean, olds: any[] = []) {
   const created: string[] = [];
   const prisma: any = {
     aiProvider: { findUnique: jest.fn().mockResolvedValue(existingProvider ? { id: 1 } : null), create: jest.fn().mockResolvedValue({}) },
+    agentProfile: { findMany: jest.fn().mockResolvedValue(olds), update: jest.fn().mockResolvedValue({}) },
     user: {
       findFirst: jest.fn().mockResolvedValue({ id: 1, username: 'bhagas' }),
       findUnique: jest.fn().mockResolvedValue(null),
@@ -31,6 +32,14 @@ describe('AgentRosterService', () => {
   it('tidak membuat ulang bila penyedia sudah terpasang', async () => {
     const { svc, org } = make(true);
     await svc.seed();
+    expect(org.createAgent).not.toHaveBeenCalled();
+  });
+
+  it('memindahkan agent lama ke Claude Code walau penyedia sudah ada, tanpa membuat agent baru', async () => {
+    const { svc, prisma, org } = make(true, [{ user_id: 7, model_id: 'claude-opus-5-5', model: 'Claude Opus 5.5' }, { user_id: 8, model_id: 'gemini-2.5-flash', model: 'Gemini' }, { user_id: 9, model_id: 'x', model: 'y' }]);
+    await svc.seed();
+    const set = prisma.agentProfile.update.mock.calls.map((c: any[]) => [c[0].where.user_id, c[0].data.model_id]);
+    expect(set).toEqual([[7, 'opus'], [8, 'haiku'], [9, 'sonnet']]);
     expect(org.createAgent).not.toHaveBeenCalled();
   });
 

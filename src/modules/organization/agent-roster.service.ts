@@ -8,7 +8,8 @@ import { OrganizationService } from './organization.service';
 
 /**
  * Memasang penyedia "Claude Code (lokal)" dan agent tetap, satu kali, saat ENABLE_CLAUDE_CLI=true.
- * Setelah penyedia terpasang, bagian ini tidak menyentuh apa pun lagi: agent yang diubah atau dihapus tidak dibuat ulang.
+ * 6 agent tetap dibuat sekali (saat penyedia belum ada); agent yang dihapus tidak dibuat ulang.
+ * Agent yang masih memakai penyedia lain dipindah ke Claude Code pada setiap start.
  * Untuk memasang ulang, hapus baris penyedia "claude-cli" di tabel ai_providers.
  */
 @Injectable()
@@ -28,23 +29,27 @@ export class AgentRosterService implements OnApplicationBootstrap {
   }
 
   async seed() {
-    if (await this.prisma.aiProvider.findUnique({ where: { provider: 'claude-cli' } })) return;
-    const owner = await this.prisma.user.findFirst({ where: { kind: 'human', deleted_at: null, position: { name: 'Owner' } }, orderBy: { id: 'asc' }, include: { position: true } });
-    if (!owner) {
-      this.log.warn('Belum ada Owner, agent tetap dipasang pada start berikutnya.');
-      return;
+    const exists = await this.prisma.aiProvider.findUnique({ where: { provider: 'claude-cli' } });
+    const owner = exists ? null : await this.prisma.user.findFirst({ where: { kind: 'human', deleted_at: null, position: { name: 'Owner' } }, orderBy: { id: 'asc' } });
+    if (!exists) {
+      if (!owner) {
+        this.log.warn('Belum ada Owner, agent tetap dipasang pada start berikutnya.');
+        return;
+      }
+      await this.prisma.aiProvider.create({
+        data: { provider: 'claude-cli', key_hint: '', models: CLAUDE_CLI_MODELS, status: 'terhubung', last_tested_at: new Date(), added_by: owner.id },
+      });
     }
-    await this.prisma.aiProvider.create({
-      data: { provider: 'claude-cli', key_hint: '', models: CLAUDE_CLI_MODELS, status: 'terhubung', last_tested_at: new Date(), added_by: owner.id },
-    });
-    // Agent yang sudah ada ikut dipindah ke Claude Code lokal (tanpa API key); modelnya dipilih dari nama model lama.
+    // Selama mode ini aktif, setiap start memindahkan agent yang masih memakai penyedia lain (API key) ke Claude Code.
+    // Modelnya dipilih dari nama model lama.
     const olds = await this.prisma.agentProfile.findMany({ where: { provider: { not: 'claude-cli' }, user: { deleted_at: null } }, select: { user_id: true, model_id: true, model: true } });
     for (const o of olds) {
       const name = `${o.model_id ?? ''} ${o.model ?? ''}`.toLowerCase();
       const modelId = name.includes('opus') ? 'opus' : name.includes('haiku') || name.includes('flash') ? 'haiku' : 'sonnet';
       await this.prisma.agentProfile.update({ where: { user_id: o.user_id }, data: { provider: 'claude-cli', model_id: modelId, model: modelId[0].toUpperCase() + modelId.slice(1) } });
     }
-    if (olds.length) this.log.log(`${olds.length} agent lama dipindah ke Claude Code lokal`);
+    if (olds.length) this.log.log(`${olds.length} agent dipindah ke Claude Code`);
+    if (!owner) return;
     const actor = { userId: owner.id, username: owner.username, positionName: 'Owner' } as unknown as JwtPayload;
     for (const a of AGENT_ROSTER) {
       if (await this.prisma.user.findUnique({ where: { username: a.username }, select: { id: true } })) continue;

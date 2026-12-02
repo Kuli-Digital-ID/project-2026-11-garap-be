@@ -22,6 +22,8 @@ ENV NODE_ENV=production PORT=3001 UPLOAD_DIR=/app/uploads
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates tini \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /app/uploads && chown node:node /app/uploads
+# Claude Code: dipakai penyedia "claude-cli" (login langganan lewat CLAUDE_CODE_OAUTH_TOKEN dari `claude setup-token`). Hanya aktif bila ENABLE_CLAUDE_CLI=true.
+RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/prisma ./prisma
