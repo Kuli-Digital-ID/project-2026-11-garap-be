@@ -65,6 +65,9 @@ export class AgentRuntime implements OnModuleInit, OnModuleDestroy {
     if (process.env.AGENT_RUNNER === 'false' || process.env.NODE_ENV === 'test') return;
     // Tugas yang menggantung karena proses sebelumnya mati kembali ke antrean.
     await this.prisma.agentJob.updateMany({ where: { status: 'running' }, data: { status: 'queued', locked_at: null } }).catch(() => undefined);
+    // Tugas antre yang dipicu agent lain (sisa reaksi berantai) dibatalkan: agent hanya bekerja atas permintaan manusia.
+    await this.prisma.$executeRaw`UPDATE agent_jobs SET status = 'failed', error = 'Dibatalkan: dipicu agent lain', locked_at = NULL
+      WHERE status = 'queued' AND kind IN ('assign', 'mention', 'comment') AND actor_id IN (SELECT id FROM users WHERE kind = 'agent')`.catch(() => undefined);
     const every = Number(process.env.AGENT_POLL_MS) || 2000;
     this.timer = setInterval(() => void this.tick(), every);
     this.log.log(`Agent runtime aktif (paralel ${this.concurrency()}, cek tiap ${every}ms)`);
@@ -104,7 +107,7 @@ export class AgentRuntime implements OnModuleInit, OnModuleDestroy {
         WHERE status = 'queued' AND run_after <= now()
           AND agent_id NOT IN (SELECT agent_id FROM agent_jobs WHERE status = 'running')
           AND agent_id NOT IN (SELECT user_id FROM agent_profiles WHERE current_task = 'Dijeda')
-        ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+        ORDER BY (kind = 'dm') DESC, id FOR UPDATE SKIP LOCKED LIMIT 1
       )
       RETURNING id, agent_id, kind, ticket_key, conversation_id, project_slug, prompt, actor_id, attempts`;
     return rows[0] ?? null;
