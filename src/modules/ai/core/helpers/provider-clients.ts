@@ -542,6 +542,25 @@ function parseXmlInvokes(text: string, tools: ToolSpec[]): { name: string; input
   return out.length ? out : null;
 }
 
+function parseLenient(raw: string): any | null {
+  const variants = [
+    raw,
+    raw.replace(/[\r\n\t]+/g, ' '),
+    raw.replace(/[\r\n\t]+/g, ' ').replace(/,\s*([}\]])/g, '$1'),
+    raw.replace(/[\u201C\u201D]/g, '"').replace(/[\r\n\t]+/g, ' ').replace(/,\s*([}\]])/g, '$1'),
+  ];
+  for (const v of variants) {
+    try { return JSON.parse(v); } catch { /* coba varian berikutnya */ }
+  }
+  return null;
+}
+
+function pickCalls(list: any[], tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] {
+  return list
+    .filter((c) => c && tools.some((t) => t.name === c.name))
+    .map((c) => ({ name: String(c.name), input: c.input && typeof c.input === 'object' ? c.input : {} }));
+}
+
 export function parseCliToolCalls(text: string, tools: ToolSpec[]): { name: string; input: Record<string, unknown> }[] | null {
   const cleaned = text.replace(/<\/?(?:antml:)?(?:function_calls|invoke|parameter)[^>]*>/g, ' ');
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/);
@@ -549,20 +568,26 @@ export function parseCliToolCalls(text: string, tools: ToolSpec[]): { name: stri
   const at = candidate.search(/\{\s*"tool_calls"/);
   if (at < 0) return parseXmlInvokes(text, tools);
   const raw = extractJsonObject(candidate, at) ?? candidate.slice(at, candidate.lastIndexOf('}') + 1);
-  const attempts = [raw, raw.replace(/[\r\n\t]+/g, ' ')];
-  for (const attempt of attempts) {
-    try {
-      const j = JSON.parse(attempt);
-      const calls = Array.isArray(j.tool_calls) ? j.tool_calls : [];
-      const ok = calls
-        .filter((c: any) => c && tools.some((t) => t.name === c.name))
-        .map((c: any) => ({ name: String(c.name), input: c.input && typeof c.input === 'object' ? c.input : {} }));
-      return ok.length ? ok : null;
-    } catch {
-      continue;
-    }
+  const j = parseLenient(raw);
+  if (j) {
+    const ok = pickCalls(Array.isArray(j.tool_calls) ? j.tool_calls : [], tools);
+    if (ok.length) return ok;
   }
-  return null;
+  const salvaged: any[] = [];
+  const body = candidate.slice(at);
+  let pos = 0;
+  while (true) {
+    const i = body.slice(pos).search(/\{\s*"name"\s*:/);
+    if (i < 0) break;
+    const from = pos + i;
+    const obj = extractJsonObject(body, from);
+    if (!obj) break;
+    const parsed = parseLenient(obj);
+    if (parsed) salvaged.push(parsed);
+    pos = from + obj.length;
+  }
+  const ok = pickCalls(salvaged, tools);
+  return ok.length ? ok : null;
 }
 
 async function chatWithToolsClaudeCli(model: string, system: string, messages: AgentMessage[], tools: ToolSpec[]): Promise<ToolTurn> {
@@ -580,11 +605,22 @@ async function chatWithToolsClaudeCli(model: string, system: string, messages: A
     '## Alat',
     catalog,
   ].join('\n');
-  const r = await chatClaudeCli(model, protocol, `${renderCliTranscript(messages)}\n\n[Giliranmu]`);
-  const calls = parseCliToolCalls(r.text, tools);
+  const transcript = `${renderCliTranscript(messages)}\n\n[Giliranmu]`;
+  let r = await chatClaudeCli(model, protocol, transcript);
+  let calls = parseCliToolCalls(r.text, tools);
+  for (let attempt = 0; !calls && looksLikeCliToolCall(r.text) && attempt < 2; attempt++) {
+    console.warn(`[claude-cli] pemanggilan alat tidak terbaca (percobaan ${attempt + 1}): ${r.text.slice(0, 300).replace(/\s+/g, ' ')} … (${r.text.length} karakter)`);
+    const retry = await chatClaudeCli(
+      model,
+      protocol,
+      `${transcript}\n\n[Sistem]\nBalasanmu sebelumnya bukan JSON alat yang valid (mungkin terlalu panjang atau ada tanda kutip yang belum di-escape). Ulangi dengan JSON valid saja, tanpa teks lain. Panggil maksimal 5 alat sekaligus; sisanya lanjutkan di giliran berikutnya setelah hasilnya masuk. Tanda kutip ganda di dalam teks harus ditulis \\" dan baris baru ditulis \\n.`,
+    );
+    r = { text: retry.text, tokensIn: r.tokensIn + retry.tokensIn, tokensOut: r.tokensOut + retry.tokensOut };
+    calls = parseCliToolCalls(r.text, tools);
+  }
   const base = { tokensIn: r.tokensIn, tokensOut: r.tokensOut, cacheRead: 0, cacheWrite: 0 };
   if (!calls) {
-    const text = looksLikeCliToolCall(r.text) ? 'Maaf, aku gagal menjalankan perintah itu. Coba kirim ulang atau pecah permintaannya jadi lebih kecil.' : r.text;
+    const text = looksLikeCliToolCall(r.text) ? 'Maaf, aku gagal menyusun perintah itu setelah beberapa kali mencoba. Coba kirim ulang pesannya.' : r.text;
     return { content: [{ type: 'text', text }], stopReason: 'end_turn', ...base };
   }
   return {
