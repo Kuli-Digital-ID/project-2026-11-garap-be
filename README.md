@@ -178,9 +178,9 @@ Database tidak ikut dibuat: pakai Postgres yang sudah ada di server (`127.0.0.1:
 
 | Alamat | |
 | --- | --- |
-| API | `https://garap.kulidigital.cloud` → reverse proxy ke `http://127.0.0.1:3001` |
+| API | `https://garap.kulidigital.my.id` → reverse proxy ke `http://127.0.0.1:3001` |
 | FE | `https://garap.kulidigital.id` |
-| Health | `https://garap.kulidigital.cloud/api/v1/health` → `{"status":"ok","database":"ok"}` |
+| Health | `https://garap.kulidigital.my.id/api/v1/health` → `{"status":"ok","database":"ok"}` |
 
 ### Sekali saja sebelum deploy pertama
 
@@ -193,7 +193,7 @@ Database tidak ikut dibuat: pakai Postgres yang sudah ada di server (`127.0.0.1:
    | `ENV_FILE` | Seluruh isi `.env.production.example` yang sudah diisi (secret: `openssl rand -base64 48`) |
    | `OWNER_EMAIL`, `OWNER_NAME`, `OWNER_PASSWORD` | Akun Owner pertama. Dibuat hanya bila belum ada Owner; boleh dihapus setelah deploy pertama |
 
-3. **Reverse proxy** (Nginx Proxy Manager): host `garap.kulidigital.cloud` → `http://127.0.0.1:3001`, SSL aktif,
+3. **Reverse proxy** (Nginx Proxy Manager): host `garap.kulidigital.my.id` → `http://127.0.0.1:3001`, SSL aktif,
    dan `client_max_body_size 25m;` (Advanced) agar unggahan lampiran tidak ditolak.
 
 ### Data demo
@@ -215,7 +215,7 @@ podman run --rm --network=host --env-file .env garap-be:latest npx prisma migrat
 
 ### Domain FE & API
 
-Browser tidak memanggil `garap.kulidigital.cloud` langsung. FE punya proxy `/api/*` (route `src/app/api/[...path]/route.ts`
+Browser tidak memanggil `garap.kulidigital.my.id` langsung. FE punya proxy `/api/*` (route `src/app/api/[...path]/route.ts`
 di repo FE) yang meneruskan request ke BE, sehingga cookie sesi menjadi milik `garap.kulidigital.id` dan berlaku di semua browser
 (termasuk Safari & Firefox). Karena itu cukup `COOKIE_SAMESITE=lax` dan `COOKIE_DOMAIN` kosong.
 
