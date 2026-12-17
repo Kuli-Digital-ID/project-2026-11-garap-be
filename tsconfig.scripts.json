@@ -14,6 +14,7 @@
   "files": [
     "prisma/seeder/init.ts",
     "prisma/seeder/index.ts",
-    "prisma/seeder/demo.ts"
+    "prisma/seeder/demo.ts",
+    "prisma/seeder/reset-passwords.ts"
   ]
 }
